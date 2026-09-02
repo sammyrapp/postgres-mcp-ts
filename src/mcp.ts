@@ -3,11 +3,52 @@ import { postgresTools } from "./tools/postgres.js";
 import { createMealTools } from "./tools/meals.js";
 import type { McpUser } from "./users.js";
 
+function buildInstructions(caller: McpUser): string {
+  const lines = [
+    "This server exposes a personal PostgreSQL database with two kinds of tools:",
+    "",
+    "1. Schema/data tools (list_schemas, list_tables, describe_table" +
+      (caller.role === "admin" ? ", query" : "") +
+      "): general database access. Use list_tables and describe_table to explore" +
+      " the schema before writing raw SQL" +
+      (caller.role === "admin" ? " with query" : "") +
+      ".",
+    "",
+    "2. Meal logging tools (log_meal, update_meal, delete_meal, list_meals): a personal" +
+      " calorie/macro tracker backed by the meal_logs table. Every call is automatically" +
+      " scoped to the calling user — never ask for or pass a user identifier, it's" +
+      " already known from the connection's API key.",
+    "   - meal_type is one of breakfast, lunch, dinner, snack, drink, or misc (defaults to misc).",
+    "   - calories is required; protein_g/carbs_g/fat_g are optional since a good estimate" +
+      " isn't always available — ask the user for more detail on the food item only if" +
+      " it would meaningfully improve the calorie/macro estimate, don't require it.",
+    "   - description is a short required title (e.g. 'Grilled chicken salad'); notes is" +
+      " optional free text for anything that doesn't fit in the title.",
+    "   - logged_at defaults to now if omitted — set it explicitly when the user describes" +
+      " eating something in the past (e.g. 'I had a sandwich a few hours ago').",
+    "   - list_meals filters by date (single day), or startDate/endDate (range), and/or" +
+      " mealType; omit all filters to get the most recent entries up to the limit.",
+    "   - delete_meal removes exactly one entry by id — there's no bulk delete.",
+  ];
+  if (caller.role === "admin") {
+    lines.push(
+      "",
+      "As an admin, log_meal/update_meal/delete_meal/list_meals accept an optional as_user" +
+        " parameter to act on another username's data instead of your own. Only use it when" +
+        " explicitly asked to look at or change someone else's data."
+    );
+  }
+  return lines.join("\n");
+}
+
 export function createMcpServer(caller: McpUser): McpServer {
-  const server = new McpServer({
-    name: "postgres-mcp-ts",
-    version: "1.0.0",
-  });
+  const server = new McpServer(
+    {
+      name: "postgres-mcp-ts",
+      version: "1.0.0",
+    },
+    { instructions: buildInstructions(caller) }
+  );
 
   server.registerTool(
     "list_schemas",

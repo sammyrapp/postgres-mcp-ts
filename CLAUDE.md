@@ -106,6 +106,7 @@ Tools (`src/tools/meals.ts`, factory `createMealTools(caller)`):
 - **Single shared pool**: one `postgres.js` pool (max 10 conns) shared across all MCP sessions.
 - **Per-user auth**: replaced the single shared `AUTH_TOKEN` with per-user hashed API keys in `users`, so each caller has a distinct, verifiable identity instead of one bearer secret everyone shares.
 - **Role-based tool visibility over runtime rejection**: `createMcpServer(caller)` registers different tools/schemas per role rather than always registering everything and checking role inside handlers. Deliberate — an LLM acting for a non-admin should never see (and try, and get confused by rejecting) a tool it can't use.
+- **Server `instructions`**: `createMcpServer` sets the MCP `initialize` response's `instructions` field (`buildInstructions(caller)`, `src/mcp.ts`) — a one-time session-start orientation (what the two tool groups are, that meal tools auto-scope to the caller, meal_type/macro conventions), also varied by role. This is distinct from and complements each tool/field's own Zod `.describe()` text, which the model already sees per tool-call regardless.
 
 ## Adding a New Tool
 
