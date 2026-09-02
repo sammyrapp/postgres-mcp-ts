@@ -27,6 +27,7 @@ SERVER_LOG="$(mktemp -t postgres-mcp-e2e-XXXX.log)"
 
 cleanup() {
   claude mcp remove "$MCP_NAME" --scope local 2>/dev/null || true
+  npm run --silent manage-users -- remove claude-test 2>/dev/null || true
   if [ "$SERVER_STARTED_BY_US" = true ]; then
     echo "→ Stopping dev server..."
     pkill -f "tsx/esm --watch src/index.ts" 2>/dev/null || true
@@ -58,8 +59,8 @@ else
   echo "  ready."
 fi
 
-# Ensure a "claude-test" admin user exists and grab a fresh API key for it.
-# manage-users add is idempotent — safe to (re)run every time.
+# Create a throwaway "claude-test" admin user for this run — removed again
+# in cleanup() on exit, so nothing lingers in the users table between runs.
 API_KEY=$(npm run --silent manage-users -- add claude-test --admin --quiet)
 
 if [ -z "$API_KEY" ]; then

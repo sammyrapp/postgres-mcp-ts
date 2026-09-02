@@ -139,6 +139,7 @@ Deployed to Cloud Run in project `sam-mcp-server`, region `us-east4`, service `p
 - Cloud Run URLs (both work, same service): `https://postgres-mcp-934391638961.us-east4.run.app` and `https://postgres-mcp-hg7t4yjyaa-uk.a.run.app`
 - Custom domain: **`https://mcp.rappahines.com`** — this is the one to use for real connections; append `/mcp` for the MCP endpoint. DNS is on Cloudflare (nameservers `bart`/`crystal.ns.cloudflare.com`) — the `mcp` CNAME to `ghs.googlehosted.com.` must be **DNS-only, not proxied** (grey cloud), or Google can't see the real record to issue/validate the managed cert.
 - Domain mapping status: `gcloud beta run domain-mappings describe --domain mcp.rappahines.com --region us-east4 --project sam-mcp-server`
+- **Production logs** (use this to debug anything seen while testing against prod): `gcloud run services logs read postgres-mcp --region us-east4 --project sam-mcp-server --limit 50` — includes Hono's request logger output and this app's own `console.log`s (e.g. `[session] opened/closed ...`). Add `--log-filter="severity>=ERROR"` to narrow to failures, or omit `--limit` and add a time window flag for a wider search.
 
 ## Deployment
 
