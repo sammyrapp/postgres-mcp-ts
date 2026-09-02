@@ -6,8 +6,10 @@ import { StreamableHTTPTransport } from "@hono/mcp";
 import { createMcpServer } from "./mcp.js";
 import { config } from "./config.js";
 import { ensureUsersTable, findUserByApiKey, type McpUser } from "./users.js";
+import { ensureMealLogsTable } from "./tools/meals.js";
 
 await ensureUsersTable();
+await ensureMealLogsTable();
 
 type AppEnv = { Variables: { mcpUser: McpUser } };
 const app = new Hono<AppEnv>();
@@ -47,12 +49,17 @@ app.all("/mcp", async (c) => {
     return c.json({ error: "Missing Mcp-Session-Id header" }, 400);
   }
 
-  // New session — transport validates the initialize request internally
+  // New session — transport validates the initialize request internally.
+  // Tools are bound to the caller identified on this request; that
+  // identity is fixed for the life of the session (a session belongs to
+  // one person's API key for its whole lifetime in practice), while the
+  // auth middleware still re-verifies the key on every subsequent request.
+  const caller = c.get("mcpUser");
   const transport = new StreamableHTTPTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (id) => {
       sessions.set(id, transport);
-      console.log(`[session] opened ${id} — active: ${sessions.size}`);
+      console.log(`[session] opened ${id} for '${caller.username}' — active: ${sessions.size}`);
     },
     onsessionclosed: (id) => {
       sessions.delete(id);
@@ -60,7 +67,7 @@ app.all("/mcp", async (c) => {
     },
   });
 
-  const server = createMcpServer();
+  const server = createMcpServer(caller);
   await server.connect(transport);
   return transport.handleRequest(c as any); // type-only cast: @hono/mcp uses @jsr/hono__hono types
 });

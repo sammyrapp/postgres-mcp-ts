@@ -97,6 +97,13 @@ export async function listUsers(): Promise<McpUser[]> {
   `;
 }
 
+export async function getUserByUsername(username: string): Promise<McpUser | null> {
+  const [user] = await sql<McpUser[]>`
+    SELECT ${USER_COLUMNS} FROM users WHERE username = ${username}
+  `;
+  return user ?? null;
+}
+
 // Verifies the key and stamps last_used_at in a single round trip.
 export async function findUserByApiKey(rawKey: string): Promise<McpUser | null> {
   const apiKeyHash = hashKey(rawKey);
