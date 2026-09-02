@@ -1,8 +1,8 @@
 # postgres-mcp-ts
 
 A TypeScript MCP (Model Context Protocol) server that exposes a PostgreSQL database to Claude and other MCP clients over HTTP, with per-user API key auth. Two tool groups:
-- **Schema/data tools** (`src/tools/postgres.ts`): `list_schemas`, `list_tables`, `describe_table` (open to everyone), and `query` — raw read-only SQL, **admin-only**, not even visible to regular users.
-- **Meal logging tools** (`src/tools/meals.ts`): `log_meal`, `update_meal`, `delete_meal`, `list_meals` — per-user calorie/macro tracking, always scoped to the caller's own rows (see **Meal Logging** below).
+- **Schema/data tools** (`src/tools/postgres.ts`): `list_schemas`, `list_tables`, `describe_table`, and `query` (raw read-only SQL) — **all admin-only**, not even visible to regular users.
+- **Meal logging tools** (`src/tools/meals.ts`): `log_meal`, `update_meal`, `delete_meal`, `list_meals`, `get_meal_summary` — per-user calorie/macro tracking, always scoped to the caller's own rows (see **Meal Logging** below).
 
 Which tools a given session sees depends on the caller's role — see **Auth & Users**.
 
@@ -27,7 +27,7 @@ src/
                   # tools conditionally on their role (see Auth & Users)
   users.ts        # users table: create/list/rotate/activate/lookup-by-key
   tools/
-    postgres.ts   # Schema/data tools (admin-only query lives here too)
+    postgres.ts   # Schema/data tools — all 4 are admin-only (see Auth & Users)
     meals.ts      # Meal-logging tools + ensureMealLogsTable() bootstrap
 scripts/
   manage-users.ts # CLI to add/list/rotate/activate/remove MCP users
@@ -93,8 +93,11 @@ meal_logs: id, user_id (FK -> users.id, ON DELETE CASCADE), meal_type
 ```
 
 Tools (`src/tools/meals.ts`, factory `createMealTools(caller)`):
-- `log_meal`, `update_meal`, `delete_meal` (single row only — no bulk delete), `list_meals` (filters: `date` or `startDate`/`endDate`, `mealType`, `limit`)
-- Every handler resolves which `user_id` to operate on via `resolveTargetUserId(caller, asUser)` — always the caller's own id, unless the caller is an admin and passed `as_user` (a username), which is looked up and validated. Non-admin callers never even have `as_user` in their tool schema (see Auth & Users above) — the parameter doesn't exist for them, not just rejected.
+- `log_meal`, `update_meal`, `delete_meal` (single row only — no bulk delete), `list_meals` (filters: `date` or `startDate`/`endDate`, `mealType`, `limit`), `get_meal_summary` (totals/averages for a date or range, `byDay` for a per-day breakdown) — use this instead of summing `list_meals` output by hand.
+- Every handler resolves which `user_id` to operate on via `resolveTargetUserId(caller, asUser)` — always the caller's own id, unless the caller is an admin and passed `as_user` (a username), which is looked up and validated. Non-admin callers never even have `as_user` in their tool schema (see Auth & Users above) — the parameter doesn't exist for them, not just rejected. Each tool's `description` string is also built per-caller (not static) so it never references `as_user` for a non-admin session either.
+- `calories` is kcal, stated explicitly in tool descriptions to avoid the small-cal/kcal ambiguity.
+- **`list_schemas`/`list_tables`/`describe_table` are admin-only too now**, alongside `query` — a regular user's only legitimate use case here is meal logging, so they don't need (and previously shouldn't have had) visibility into the raw schema, including the `users` table's structure.
+- **NUMERIC/BIGINT come back as JS numbers, not strings**: `postgres.js` returns `NUMERIC` and `BIGINT` (`count(*)`, `sum()` of an integer column) as strings by default — its own documented bigint fix returns a native `BigInt`, which `JSON.stringify` can't serialize at all. `src/db.ts` registers custom type parsers for both (oids 1700 and 20) that parse to plain `number` instead — safe here since macros/counts/calorie sums never approach `Number.MAX_SAFE_INTEGER`. Keep this in mind if a future column ever needs true arbitrary-precision NUMERIC or BIGINT beyond that range.
 - Cross-user access (wrong id, or an id that belongs to someone else) returns a generic "not found" — deliberately not "forbidden," so a caller can't distinguish "doesn't exist" from "exists but isn't yours."
 
 ## Key Architecture Decisions

@@ -48,17 +48,22 @@ const asUserField = z
 
 export function createMealTools(caller: McpUser) {
   const isAdmin = caller.role === "admin";
+  const scopeNote = isAdmin
+    ? " Always recorded for you, unless you specify as_user."
+    : " Always recorded for you.";
+  const ownershipNote = isAdmin
+    ? " You must own it, unless you specify as_user."
+    : " You must own it.";
 
   return {
     log_meal: {
-      description:
-        "Log a meal or food/drink item with its calorie and macro info. Always recorded for the calling user unless an admin specifies as_user.",
+      description: `Log a meal or food/drink item with its calorie (kcal) and macro info.${scopeNote}`,
       schema: {
         description: z
           .string()
           .min(1)
           .describe("Short title for what was eaten/drunk, e.g. 'Grilled chicken salad'"),
-        calories: z.number().int().min(0).describe("Estimated calories"),
+        calories: z.number().int().min(0).describe("Estimated calories, in kcal"),
         meal_type: z.enum(MEAL_TYPES).default("misc").describe("Type of meal"),
         protein_g: z.number().min(0).optional().describe("Grams of protein, if known"),
         carbs_g: z.number().min(0).optional().describe("Grams of carbohydrates, if known"),
@@ -98,11 +103,11 @@ export function createMealTools(caller: McpUser) {
     },
 
     update_meal: {
-      description: "Update fields on an existing meal log entry you own (or, for admins, as_user's).",
+      description: `Update fields on an existing meal log entry.${ownershipNote}`,
       schema: {
         id: z.number().int().describe("ID of the meal log entry to update"),
         description: z.string().min(1).optional(),
-        calories: z.number().int().min(0).optional(),
+        calories: z.number().int().min(0).optional().describe("Calories, in kcal"),
         meal_type: z.enum(MEAL_TYPES).optional(),
         protein_g: z.number().min(0).optional(),
         carbs_g: z.number().min(0).optional(),
@@ -144,7 +149,7 @@ export function createMealTools(caller: McpUser) {
     },
 
     delete_meal: {
-      description: "Delete a single meal log entry you own (or, for admins, as_user's). One at a time — no bulk delete.",
+      description: `Delete a single meal log entry.${ownershipNote} One at a time — no bulk delete.`,
       schema: {
         id: z.number().int().describe("ID of the meal log entry to delete"),
         ...(isAdmin ? { as_user: asUserField } : {}),
@@ -160,8 +165,7 @@ export function createMealTools(caller: McpUser) {
     },
 
     list_meals: {
-      description:
-        "List meal log entries, optionally filtered by a single date, a date range, and/or meal type.",
+      description: `List meal log entries.${ownershipNote.replace("You must own it", "Only your own entries are listed")} Optionally filtered by a single date, a date range, and/or meal type.`,
       schema: {
         date: z.string().optional().describe("Single date (YYYY-MM-DD) to filter to just that day"),
         startDate: z.string().optional().describe("Start of date range (YYYY-MM-DD), inclusive"),
@@ -191,6 +195,74 @@ export function createMealTools(caller: McpUser) {
           LIMIT ${args.limit}
         `;
         return toText(rows);
+      },
+    },
+
+    get_meal_summary: {
+      description:
+        `Totals and averages (calories in kcal, macros in grams) for a date or date range, optionally broken` +
+        ` down by day. Use this instead of list_meals + manual summing whenever the user asks about totals,` +
+        ` "how many calories today/this week," or similar.${ownershipNote.replace("You must own it", "Only your own entries are counted")}`,
+      schema: {
+        date: z.string().optional().describe("Single date (YYYY-MM-DD) to summarize"),
+        startDate: z.string().optional().describe("Start of date range (YYYY-MM-DD), inclusive"),
+        endDate: z.string().optional().describe("End of date range (YYYY-MM-DD), inclusive"),
+        mealType: z.enum(MEAL_TYPES).optional(),
+        byDay: z
+          .boolean()
+          .default(false)
+          .describe("Return one summary row per day in the range instead of one grand total"),
+        ...(isAdmin ? { as_user: asUserField } : {}),
+      },
+      handler: async (args: {
+        date?: string;
+        startDate?: string;
+        endDate?: string;
+        mealType?: (typeof MEAL_TYPES)[number];
+        byDay: boolean;
+        as_user?: string;
+      }) => {
+        const userId = await resolveTargetUserId(caller, isAdmin ? args.as_user : undefined);
+        const start = args.date ?? args.startDate ?? null;
+        const end = args.date ?? args.endDate ?? null;
+        const mealType = args.mealType ?? null;
+
+        if (args.byDay) {
+          const rows = await sql`
+            SELECT
+              logged_at::date AS day,
+              count(*) AS entries,
+              sum(calories) AS total_calories,
+              round(avg(calories)) AS avg_calories,
+              sum(protein_g) AS total_protein_g,
+              sum(carbs_g) AS total_carbs_g,
+              sum(fat_g) AS total_fat_g
+            FROM meal_logs
+            WHERE user_id = ${userId}
+              AND (${start}::date IS NULL OR logged_at::date >= ${start}::date)
+              AND (${end}::date IS NULL OR logged_at::date <= ${end}::date)
+              AND (${mealType}::text IS NULL OR meal_type = ${mealType})
+            GROUP BY day
+            ORDER BY day DESC
+          `;
+          return toText(rows);
+        }
+
+        const [row] = await sql`
+          SELECT
+            count(*) AS entries,
+            sum(calories) AS total_calories,
+            round(avg(calories)) AS avg_calories,
+            sum(protein_g) AS total_protein_g,
+            sum(carbs_g) AS total_carbs_g,
+            sum(fat_g) AS total_fat_g
+          FROM meal_logs
+          WHERE user_id = ${userId}
+            AND (${start}::date IS NULL OR logged_at::date >= ${start}::date)
+            AND (${end}::date IS NULL OR logged_at::date <= ${end}::date)
+            AND (${mealType}::text IS NULL OR meal_type = ${mealType})
+        `;
+        return toText(row);
       },
     },
   };
