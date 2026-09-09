@@ -4,6 +4,7 @@ import { sql } from "./db.js";
 export type Role = "user" | "admin";
 export type Toolset = "meals" | "todos";
 export const TOOLSETS: readonly Toolset[] = ["meals", "todos"];
+export type NotificationFrequency = "daily" | "weekly";
 
 export interface McpUser {
   id: number;
@@ -11,11 +12,16 @@ export interface McpUser {
   role: Role;
   is_active: boolean;
   toolsets: Toolset[];
+  notification_topic: string | null;
+  notification_frequency: NotificationFrequency | null;
   created_at: string;
   last_used_at: string | null;
 }
 
-const USER_COLUMNS = sql`id, username, role, is_active, toolsets, created_at, last_used_at`;
+const USER_COLUMNS = sql`
+  id, username, role, is_active, toolsets,
+  notification_topic, notification_frequency, created_at, last_used_at
+`;
 
 export async function ensureUsersTable(): Promise<void> {
   await sql`
@@ -36,6 +42,15 @@ export async function ensureUsersTable(): Promise<void> {
   // (see sql/003_tasks.sql and CLAUDE.md).
   await sql`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS toolsets TEXT[] NOT NULL DEFAULT '{}'
+  `;
+  // notification_topic persists once generated, even if frequency is later
+  // turned off — pausing shouldn't force re-subscribing in the ntfy app.
+  await sql`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_topic TEXT
+  `;
+  await sql`
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_frequency TEXT
+      CHECK (notification_frequency IN ('daily', 'weekly'))
   `;
 }
 
@@ -122,6 +137,30 @@ export async function revokeToolset(username: string, toolset: Toolset): Promise
   if (result.length === 0) throw new Error(`User '${username}' not found`);
 }
 
+// Sets the topic once; callers should only call this when notification_topic
+// is currently null (see set_task_notifications in tools/notifications.ts) —
+// it's meant to be generated once and kept forever, not overwritten casually.
+export async function setNotificationTopic(username: string, topic: string): Promise<void> {
+  const result = await sql`
+    UPDATE users SET notification_topic = ${topic}
+    WHERE username = ${username}
+    RETURNING id
+  `;
+  if (result.length === 0) throw new Error(`User '${username}' not found`);
+}
+
+export async function setNotificationFrequency(
+  username: string,
+  frequency: NotificationFrequency | null
+): Promise<void> {
+  const result = await sql`
+    UPDATE users SET notification_frequency = ${frequency}
+    WHERE username = ${username}
+    RETURNING id
+  `;
+  if (result.length === 0) throw new Error(`User '${username}' not found`);
+}
+
 export async function removeUser(username: string): Promise<void> {
   const result = await sql`DELETE FROM users WHERE username = ${username} RETURNING id`;
   if (result.length === 0) throw new Error(`User '${username}' not found`);
@@ -130,6 +169,18 @@ export async function removeUser(username: string): Promise<void> {
 export async function listUsers(): Promise<McpUser[]> {
   return await sql<McpUser[]>`
     SELECT ${USER_COLUMNS} FROM users ORDER BY username
+  `;
+}
+
+// For the scheduled notification job — everyone actively subscribed at a given cadence.
+export async function listUsersByNotificationFrequency(
+  frequency: NotificationFrequency
+): Promise<McpUser[]> {
+  return await sql<McpUser[]>`
+    SELECT ${USER_COLUMNS} FROM users
+    WHERE notification_frequency = ${frequency}
+      AND notification_topic IS NOT NULL
+      AND is_active = true
   `;
 }
 

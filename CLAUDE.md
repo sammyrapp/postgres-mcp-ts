@@ -28,19 +28,21 @@ src/
                   # tools conditionally on role + toolsets (see Auth & Users)
   users.ts        # users table: create/list/rotate/grant/revoke/lookup-by-key
   tools/
-    postgres.ts   # Schema/data tools — all 4 are admin-only (see Auth & Users)
-    meals.ts      # Meal-logging tools + ensureMealLogsTable() bootstrap
-    tasks.ts      # Task-tracking tools + ensureTasksTable() bootstrap
+    postgres.ts       # Schema/data tools — all 4 are admin-only (see Auth & Users)
+    meals.ts          # Meal-logging tools + ensureMealLogsTable() bootstrap
+    tasks.ts          # Task-tracking tools + ensureTasksTable() bootstrap
+    notifications.ts  # Notification-settings tools + runNotificationCheck() (see Notifications)
 scripts/
   manage-users.ts # CLI to add/list/rotate/activate/grant/revoke/remove MCP users
   smoke-test.ts   # HTTP integration tests — local by default, BASE_URL to target any server
   claude-test.sh  # Full local E2E test: starts the dev server if needed, connects to Claude, asks, disconnects, stops
   deploy.sh       # Build, push, and deploy to Google Cloud Run
 sql/
-  001_users.sql          # Reference copy of the users schema
-  002_meal_logs.sql      # Reference copy of the meal_logs schema
-  003_users_toolsets.sql # toolsets column + one-time grandfather backfill (see Auth & Users)
-  004_tasks.sql          # Reference copy of the tasks schema
+  001_users.sql               # Reference copy of the users schema
+  002_meal_logs.sql           # Reference copy of the meal_logs schema
+  003_users_toolsets.sql      # toolsets column + one-time grandfather backfill (see Auth & Users)
+  004_tasks.sql               # Reference copy of the tasks schema
+  005_users_notifications.sql # notification_topic/notification_frequency columns (see Notifications)
 ```
 
 ## Commands
@@ -125,6 +127,23 @@ Tools (`src/tools/tasks.ts`, factory `createTaskTools(caller)`): `add_task`, `up
 
 **Recurring task completion** is the one non-obvious piece: there's no `is_recurring` boolean — a non-null `recurrence_interval` (e.g. `'1 month'`, `'2 weeks'`, parsed natively by Postgres) *is* what makes a task recurring. Marking a recurring task `completed: true` via `update_task` does **not** leave it completed — it rolls `due_date` forward by `recurrence_interval` and resets `completed` back to `false`, since the row represents the ongoing series, not one occurrence (chosen over creating a new row per completion, for simplicity — no completion history beyond one timestamp). That timestamp is `last_completed_at`, which is set on every completion (recurring or not) and **never cleared** — unlike `completed_at`, which reflects "currently completed since when" and goes back to `null` on a rollover or explicit un-completion. This is how a recurring task still carries at least one piece of completion history despite `completed`/`completed_at` resetting.
 
+## Notifications
+
+Push notifications for due/overdue tasks, via [ntfy.sh](https://ntfy.sh) — free, no signup, no API keys, just an HTTP POST to `https://ntfy.sh/<topic>` and anyone subscribed to that topic gets a push (app or browser, no install required — see `subscribeInstructions()` in `src/tools/notifications.ts` for the exact steps given to the user). Gated behind the `todos` toolset (it's meaningless without tasks).
+
+Two new columns on `users` (`sql/005_users_notifications.sql`):
+- `notification_topic` — generated once (`rh-todos-` + 6 random lowercase/digit chars, e.g. `rh-todos-k3n9pq`) the *first* time a user calls `set_task_notifications` at all, **including a decline** (`frequency: "off"`) — this is deliberate: it's what lets `notification_topic IS NULL` mean "never engaged with this feature," distinct from "engaged and it's currently off." The topic itself is never regenerated or cleared afterward, even across on/off changes, so turning notifications back on later doesn't require re-subscribing in the ntfy app.
+- `notification_frequency` — `'daily'`, `'weekly'`, or `NULL` (paused/off).
+
+Tools (`src/tools/notifications.ts`, factory `createNotificationTools(caller)`), always self-only (no `as_user` — this is tied to a specific device subscription, not something an admin can meaningfully set up for someone else):
+- `set_task_notifications({frequency: 'daily'|'weekly'|'off'})` — daily = tasks due today or overdue; weekly = due in the next 7 days or overdue (a wider lookahead than daily, on purpose, since a weekly check-in should surface more than "just today").
+- `get_notification_settings()` — read-only, shows current topic/frequency + resend the subscribe instructions.
+- **Both handlers re-fetch the user row from the DB rather than trusting the `caller` object closed over at session creation.** This was a real bug caught during testing: `caller` is a snapshot from session start, so without re-fetching, `get_notification_settings` right after `set_task_notifications` (same session) showed stale "not subscribed" — and worse, `set_task_notifications` itself would have regenerated a new topic on every call within a session instead of reusing the persisted one, since it also read the stale snapshot to decide whether one already existed.
+
+**Prompting the user, without nagging**: `buildInstructions()` (`src/mcp.ts`) only tells Claude to proactively mention notifications when `caller.notification_topic` is null (i.e. this user has never engaged with the feature at all). It's explicit that Claude should ask at most once, and — whatever happens, including the user just not responding — call `set_task_notifications` with *some* value (`'off'` for a decline/non-response) so the topic gets generated and this stops being suggested in future sessions. Since `instructions` is only rebuilt fresh at session start from current DB state, this naturally stops recurring once the user has been asked, without needing any additional "have I asked before" tracking.
+
+**The scheduled check itself is a plain HTTP route, not an MCP tool** — `POST /internal/check-task-notifications?frequency=daily|weekly` in `src/index.ts`, protected by the same Bearer auth as `/mcp` but additionally admin-only (checked in the handler, not via the tool-visibility mechanism, since this isn't part of the MCP protocol surface at all). Calls `runNotificationCheck(frequency)`, which finds every user subscribed at that cadence, checks their due tasks, and skips sending entirely if there's nothing due (no "all clear!" spam). Intended caller: **Cloud Scheduler**, via one dedicated `scheduler` admin system user whose key only that job ever uses — two scheduler jobs (one daily, one weekly), each an HTTP target hitting this route with `Authorization: Bearer <scheduler's key>` and the matching `frequency` query param. See **GCP Access** for the actual `gcloud scheduler jobs create` commands once set up.
+
 ## Key Architecture Decisions
 
 - **Why Hono over Express**: `@hono/mcp` middleware prevents double-processing of requests and auto-detects request operation type. (Switched in commit `26388c6`.)
@@ -187,11 +206,13 @@ bash scripts/deploy.sh
 
 ## Current Work
 
-Task tracking (see **Tasks**) just landed alongside a generalized per-user toolset access model (see **Auth & Users**) — `meals` and `todos` are now independently grantable per user, replacing the earlier "every non-admin gets all meal tools" implicit behavior. Meal logging (see **Meal Logging**) landed just before this.
+Push notifications (see **Notifications**) just landed on top of task tracking — daily/weekly due-task digests via ntfy.sh. The scheduled route and code are deployed; **the actual Cloud Scheduler jobs and the dedicated `scheduler` system user still need to be created** (one-time `gcloud` setup, not part of `deploy.sh`) — check **GCP Access** for whether that's been done yet.
+
+Task tracking (see **Tasks**) landed alongside a generalized per-user toolset access model (see **Auth & Users**) — `meals` and `todos` are independently grantable per user. Meal logging (see **Meal Logging**) landed before that.
 
 Not yet built:
 - Some tables may eventually be marked public/readable by everyone regardless of user, bypassing per-user scoping — not designed yet, not needed until a user-owned table exists that isn't private.
-- Notifications/automations based on the tasks table (e.g. overdue alerts) — mentioned as a future goal, nothing built yet. `list_tasks`'s `dueBefore` filter is there to support this later.
+- Per-task individual reminder settings (distinct from the daily/weekly digest) — mentioned as a future "ideal" by the user, explicitly deferred in favor of the simpler digest model for now.
 
 ## Known Issues / TODOs
 

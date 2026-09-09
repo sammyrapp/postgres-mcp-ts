@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { postgresTools } from "./tools/postgres.js";
 import { createMealTools } from "./tools/meals.js";
 import { createTaskTools } from "./tools/tasks.js";
+import { createNotificationTools } from "./tools/notifications.js";
 import type { McpUser } from "./users.js";
 
 function buildInstructions(caller: McpUser): string {
@@ -48,8 +49,20 @@ function buildInstructions(caller: McpUser): string {
         " — it represents the ongoing series, not one occurrence. last_completed_at always shows when" +
         " it was last finished, even after such a rollover.",
       "   - list_tasks defaults to incomplete tasks only; pass includeCompleted for finished ones too." +
-        " Use dueBefore (with today's date) to check what's overdue."
+        " Use dueBefore (with today's date) to check what's overdue.",
+      "   - set_task_notifications/get_notification_settings: push-notification digests of due tasks" +
+        " via ntfy.sh (daily or weekly), sent to whatever device the user subscribes."
     );
+    if (!caller.notification_topic) {
+      lines.push(
+        "   - This user has never been asked about task notifications. If it comes up naturally" +
+          " (e.g. while adding or reviewing tasks), mention the option once and ask if they'd like a" +
+          " daily or weekly reminder digest. Whatever they decide — yes, no, or they just don't engage" +
+          " with it — call set_task_notifications once with their answer (use 'off' for no/no response)" +
+          " so this is recorded and never brought up again unprompted. It's easy for them to turn on" +
+          " later just by asking, so treating quiet disinterest as 'off' for now is low-stakes."
+      );
+    }
   }
 
   if (isAdmin) {
@@ -186,6 +199,25 @@ export function createMcpServer(caller: McpUser): McpServer {
       "list_tasks",
       { description: taskTools.list_tasks.description, inputSchema: taskTools.list_tasks.schema },
       async (args) => await taskTools.list_tasks.handler(args)
+    );
+
+    const notificationTools = createNotificationTools(caller);
+
+    server.registerTool(
+      "set_task_notifications",
+      {
+        description: notificationTools.set_task_notifications.description,
+        inputSchema: notificationTools.set_task_notifications.schema,
+      },
+      async (args) => await notificationTools.set_task_notifications.handler(args)
+    );
+    server.registerTool(
+      "get_notification_settings",
+      {
+        description: notificationTools.get_notification_settings.description,
+        inputSchema: notificationTools.get_notification_settings.schema,
+      },
+      async () => await notificationTools.get_notification_settings.handler()
     );
   }
 

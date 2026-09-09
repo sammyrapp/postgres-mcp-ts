@@ -8,6 +8,7 @@ import { config } from "./config.js";
 import { ensureUsersTable, findUserByApiKey, type McpUser } from "./users.js";
 import { ensureMealLogsTable } from "./tools/meals.js";
 import { ensureTasksTable } from "./tools/tasks.js";
+import { runNotificationCheck } from "./tools/notifications.js";
 
 await ensureUsersTable();
 await ensureMealLogsTable();
@@ -76,6 +77,23 @@ app.all("/mcp", async (c) => {
 
 // --- Health check ---
 app.get("/health", (c) => c.json({ status: "ok", sessions: sessions.size }));
+
+// --- Scheduled notification check — called by Cloud Scheduler, not a normal
+// MCP tool. Same Bearer auth as everything else, but admin-only: only the
+// dedicated 'scheduler' system user's key should ever call this. ---
+app.post("/internal/check-task-notifications", authMiddleware, async (c) => {
+  const caller = c.get("mcpUser");
+  if (caller.role !== "admin") return c.json({ error: "Forbidden" }, 403);
+
+  const frequency = c.req.query("frequency");
+  if (frequency !== "daily" && frequency !== "weekly") {
+    return c.json({ error: "frequency must be 'daily' or 'weekly'" }, 400);
+  }
+
+  const result = await runNotificationCheck(frequency);
+  console.log(`[notifications] ${frequency} check: ${result.notified}/${result.checked} notified`);
+  return c.json(result);
+});
 
 // --- Start ---
 serve({ fetch: app.fetch, port: config.PORT, hostname: config.HOST }, () => {
