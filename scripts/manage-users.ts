@@ -9,31 +9,60 @@ import {
   rotateApiKey,
   setActive,
   setRole,
+  grantToolset,
+  revokeToolset,
   removeUser,
   listUsers,
+  TOOLSETS,
   type Role,
+  type Toolset,
 } from "../src/users.js";
 
 const [command, ...rawArgs] = process.argv.slice(2);
 const quiet = rawArgs.includes("--quiet");
 const isAdminFlag = rawArgs.includes("--admin");
+const toolsetsFlag = rawArgs.find((a) => a.startsWith("--toolsets="));
 const positional = rawArgs.filter((a) => !a.startsWith("--"));
 
 function usage(): never {
   console.log(`
 Usage:
-  npm run manage-users -- add <username> [--admin] [--quiet]
+  npm run manage-users -- add <username> [--admin] [--toolsets=meals,todos] [--quiet]
   npm run manage-users -- list
   npm run manage-users -- rotate <username> [--quiet]
-  npm run manage-users -- activate <username>
-  npm run manage-users -- deactivate <username>
+  npm run manage-users -- activate <username> | deactivate <username>
   npm run manage-users -- set-role <username> <user|admin>
+  npm run manage-users -- grant <username> <${TOOLSETS.join("|")}>
+  npm run manage-users -- revoke <username> <${TOOLSETS.join("|")}>
   npm run manage-users -- remove <username>
 
 --quiet prints only the raw API key (for scripting). "add" is idempotent —
-re-running it for an existing username rotates their key and reactivates them.
+re-running it for an existing username rotates their key and reactivates
+them (and resets their toolsets to whatever --toolsets says, default none).
+
+Toolsets gate access to optional tool groups (meals, todos) independent of
+role — admins don't get them automatically, they need grants too, same as
+anyone else. Only role controls the separate schema/query/as_user tools.
 `);
   process.exit(1);
+}
+
+function parseToolset(value: string | undefined): Toolset {
+  if (!value || !(TOOLSETS as readonly string[]).includes(value)) {
+    console.error(`Error: toolset must be one of: ${TOOLSETS.join(", ")}`);
+    process.exit(1);
+  }
+  return value as Toolset;
+}
+
+function parseToolsetsFlag(): Toolset[] {
+  if (!toolsetsFlag) return [];
+  const raw = toolsetsFlag.slice("--toolsets=".length);
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => parseToolset(s));
 }
 
 async function main() {
@@ -44,11 +73,12 @@ async function main() {
       const [username] = positional;
       if (!username) usage();
       const role: Role = isAdminFlag ? "admin" : "user";
-      const { apiKey } = await createUser(username, role);
+      const toolsets = parseToolsetsFlag();
+      const { apiKey } = await createUser(username, role, toolsets);
       if (quiet) {
         console.log(apiKey);
       } else {
-        console.log(`\nCreated/updated user '${username}' (role: ${role})`);
+        console.log(`\nCreated/updated user '${username}' (role: ${role}, toolsets: ${toolsets.join(", ") || "none"})`);
         console.log(`API key (shown once — store it securely):\n\n  ${apiKey}\n`);
       }
       break;
@@ -64,6 +94,7 @@ async function main() {
           username: u.username,
           role: u.role,
           active: u.is_active,
+          toolsets: u.toolsets.join(", ") || "none",
           created_at: u.created_at,
           last_used_at: u.last_used_at ?? "never",
         }))
@@ -97,6 +128,22 @@ async function main() {
       if (!username || (role !== "user" && role !== "admin")) usage();
       await setRole(username, role as Role);
       console.log(`'${username}' role set to '${role}'.`);
+      break;
+    }
+    case "grant": {
+      const [username, toolsetArg] = positional;
+      if (!username) usage();
+      const toolset = parseToolset(toolsetArg);
+      await grantToolset(username, toolset);
+      console.log(`Granted '${toolset}' to '${username}'.`);
+      break;
+    }
+    case "revoke": {
+      const [username, toolsetArg] = positional;
+      if (!username) usage();
+      const toolset = parseToolset(toolsetArg);
+      await revokeToolset(username, toolset);
+      console.log(`Revoked '${toolset}' from '${username}'.`);
       break;
     }
     case "remove": {

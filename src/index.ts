@@ -7,9 +7,11 @@ import { createMcpServer } from "./mcp.js";
 import { config } from "./config.js";
 import { ensureUsersTable, findUserByApiKey, type McpUser } from "./users.js";
 import { ensureMealLogsTable } from "./tools/meals.js";
+import { ensureTasksTable } from "./tools/tasks.js";
 
 await ensureUsersTable();
 await ensureMealLogsTable();
+await ensureTasksTable();
 
 type AppEnv = { Variables: { mcpUser: McpUser } };
 const app = new Hono<AppEnv>();
