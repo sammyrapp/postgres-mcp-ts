@@ -136,7 +136,8 @@ export async function createMcpServer(caller: McpUser): Promise<McpServer> {
   const pendingJoinRequests = isAdmin ? (await listJoinRequests("pending")).length : 0;
   const server = new McpServer(
     {
-      name: "postgres-mcp-ts",
+      name: "Sam MCP",
+      title: "Sam MCP",
       version: "1.0.0",
     },
     { instructions: buildInstructions(caller, pendingJoinRequests) }
