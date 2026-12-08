@@ -280,16 +280,6 @@ export async function findUserByApiKey(rawKey: string): Promise<McpUser | null> 
   return user ?? null;
 }
 
-async function generateUniqueUsername(email: string): Promise<string> {
-  const base = email.split("@")[0]!.toLowerCase().replace(/[^a-z0-9_-]/g, "") || "user";
-  let candidate = base;
-  let suffix = 1;
-  while (await getUserByUsername(candidate)) {
-    candidate = `${base}${++suffix}`;
-  }
-  return candidate;
-}
-
 // Resolution order for a Google sign-in: (1) already linked by google_sub,
 // use as-is; (2) matches an existing row's google_email that was pre-set via
 // the `link` CLI command but never signed in before — link it now, keeping
@@ -320,10 +310,12 @@ export async function findOrCreateGoogleUser(profile: {
   `;
   if (linked) return linked;
 
-  const username = await generateUniqueUsername(profile.email);
+  // Email is already a unique identifier on its own, so it doubles as
+  // `username` directly here — no separate generated slug needed (the
+  // `username` UNIQUE constraint is what actually enforces this).
   const [created] = await sql<AdminUserRow[]>`
     INSERT INTO users (username, name, api_key_hash, role, toolsets, status, google_sub, google_email)
-    VALUES (${username}, ${profile.name ?? null}, NULL, 'user', ${DEFAULT_NEW_USER_TOOLSETS}, 'pending', ${profile.sub}, ${profile.email})
+    VALUES (${profile.email}, ${profile.name ?? null}, NULL, 'user', ${DEFAULT_NEW_USER_TOOLSETS}, 'pending', ${profile.sub}, ${profile.email})
     RETURNING ${ADMIN_USER_COLUMNS}
   `;
   return created;
@@ -382,10 +374,9 @@ export async function upsertPreapprovedUser(input: {
     `;
     return updated;
   }
-  const username = await generateUniqueUsername(input.email);
   const [created] = await sql<AdminUserRow[]>`
     INSERT INTO users (username, api_key_hash, role, toolsets, status, google_email)
-    VALUES (${username}, NULL, ${input.role}, ${input.toolsets}, ${input.status}, ${input.email})
+    VALUES (${input.email}, NULL, ${input.role}, ${input.toolsets}, ${input.status}, ${input.email})
     RETURNING ${ADMIN_USER_COLUMNS}
   `;
   return created;
