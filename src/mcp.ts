@@ -6,6 +6,7 @@ import { createTaskTools } from "./tools/tasks.js";
 import { createNotificationTools } from "./tools/notifications.js";
 import { createPooperTools } from "./tools/pooper.js";
 import { listJoinRequests, type McpUser } from "./users.js";
+import { config } from "./config.js";
 
 function buildInstructions(caller: McpUser, pendingJoinRequests: number): string {
   const isAdmin = caller.role === "admin";
@@ -139,6 +140,20 @@ export async function createMcpServer(caller: McpUser): Promise<McpServer> {
       name: "Sam MCP",
       title: "Sam MCP",
       version: "1.0.0",
+      // Only valid as an absolute URL, so this is omitted entirely when
+      // PUBLIC_BASE_URL isn't configured (same optional-config pattern as
+      // the Google OAuth routes) rather than pointing at a relative path.
+      ...(config.PUBLIC_BASE_URL
+        ? {
+            icons: [
+              {
+                src: `${config.PUBLIC_BASE_URL}/favicon.svg`,
+                mimeType: "image/svg+xml",
+                sizes: ["any"],
+              },
+            ],
+          }
+        : {}),
     },
     { instructions: buildInstructions(caller, pendingJoinRequests) }
   );

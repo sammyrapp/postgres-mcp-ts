@@ -22,6 +22,7 @@ import {
   GoogleNotConfiguredError,
 } from "./oauth.js";
 import { adminApp } from "./admin.js";
+import { FAVICON_SVG } from "./favicon.js";
 
 await ensureUsersTable();
 await ensureMealLogsTable();
@@ -227,6 +228,11 @@ app.all("/mcp", async (c) => {
 
 // --- Health check ---
 app.get("/health", (c) => c.json({ status: "ok", sessions: sessions.size }));
+
+// --- Favicon — same SVG at both conventional paths; content-type is what
+// browsers/crawlers actually key off, not the URL's extension. ---
+app.get("/favicon.ico", (c) => c.body(FAVICON_SVG, 200, { "Content-Type": "image/svg+xml" }));
+app.get("/favicon.svg", (c) => c.body(FAVICON_SVG, 200, { "Content-Type": "image/svg+xml" }));
 
 // --- Scheduled notification check — called by Cloud Scheduler, not a normal
 // MCP tool. Same Bearer auth as everything else, but admin-only: only the

@@ -39,7 +39,8 @@ function page(body: string): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>postgres-mcp-ts admin</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<title>Sam MCP admin</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; max-width: 900px;
          margin: 2rem auto; padding: 0 1rem; color: #1f2937; }

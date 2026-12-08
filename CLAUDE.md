@@ -32,6 +32,8 @@ src/
                   # access-token issuance/lookup (see Google Signup & Admin Approval)
   config.ts       # Zod-validated env vars (fails fast on startup)
   db.ts           # Shared postgres.js connection pool
+  favicon.ts      # Hand-authored SVG icon, served at /favicon.ico and
+                  # /favicon.svg — see Key Architecture Decisions
   mcp.ts          # MCP server factory — takes the calling McpUser, registers
                   # tools conditionally on role + toolsets (see Auth & Users)
   users.ts        # users table: create/list/rotate/grant/revoke/lookup-by-key,
@@ -228,6 +230,7 @@ Tools (`src/tools/notifications.ts`, factory `createNotificationTools(caller)`),
 - **Admin approval has three equivalent front ends on purpose** (web site, MCP tools, CLI) — the web site was the original design, but an admin working from a normal chat session shouldn't have to switch to a browser just to approve someone; all three call the same `src/users.ts` functions, so there's exactly one source of truth for the actual approve/deny logic.
 - **Server `instructions`**: `createMcpServer` sets the MCP `initialize` response's `instructions` field (`buildInstructions(caller)`, `src/mcp.ts`) — a one-time session-start orientation (what the two tool groups are, that meal tools auto-scope to the caller, meal_type/macro conventions), also varied by role. This is distinct from and complements each tool/field's own Zod `.describe()` text, which the model already sees per tool-call regardless.
 - **Server `name`/`title`**: the `McpServer` constructor's `serverInfo` (`src/mcp.ts`) is `{ name: "Sam MCP", title: "Sam MCP", version: "1.0.0" }` — both set to the same friendly string rather than a project-y slug like the old `postgres-mcp-ts`, since this is what identifies the server to an LLM/client, not a package name. (`package.json`'s `name` is unrelated and stays `postgres-mcp-ts` — that's the npm/build identity, not the MCP identity.) Note: Claude's own connector list may still show a domain-derived label (e.g. "Rappahines MCP" for `mcp.rappahines.com`) when a connector was added by URL alone, regardless of `serverInfo` — that naming is entirely client-side and isn't driven by this field.
+- **Favicon/icon**: `src/favicon.ts` is a hand-authored SVG monogram (no image library or build step needed), served identically at both `GET /favicon.ico` and `GET /favicon.svg` (`src/index.ts`) — browsers/crawlers key off `Content-Type: image/svg+xml`, not the URL's extension, so one asset covers both conventional lookup paths. Also referenced two other places: the admin site's `<link rel="icon">` (`src/admin.ts`), and `serverInfo.icons` in `src/mcp.ts` (the MCP spec's `Implementation.icons` field, added in revision `2025-11-25` via SEP-973) — the latter only set when `PUBLIC_BASE_URL` is configured, since an icon `src` needs to be an absolute URL. As of writing, Claude's custom-connector UI doesn't render either a server's `icons` field or its favicon (confirmed via a public GitHub issue) — this only matters today if the server is ever submitted to Anthropic's public MCP directory, which pulls its icon from the Google-indexed favicon at the server's URL, not from `serverInfo` at all.
 
 ## Adding a New Tool
 
