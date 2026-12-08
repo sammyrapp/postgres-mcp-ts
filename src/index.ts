@@ -185,7 +185,7 @@ app.post("/token", async (c) => {
 });
 
 // --- Session store ---
-const sessions = new Map<string, StreamableHTTPTransport>();
+const sessions = new Map<string, { transport: StreamableHTTPTransport; userId: number }>();
 
 // --- MCP endpoint — handles POST, GET, DELETE ---
 app.all("/mcp", async (c) => {
@@ -193,9 +193,24 @@ app.all("/mcp", async (c) => {
 
   // Resume existing session
   if (sessionId) {
-    const transport = sessions.get(sessionId);
-    if (!transport) return c.json({ error: "Session not found" }, 404);
-    return transport.handleRequest(c as any); // type-only cast: @hono/mcp uses @jsr/hono__hono types
+    const session = sessions.get(sessionId);
+    if (!session) return c.json({ error: "Session not found" }, 404);
+    // Critical check: a valid token only proves *some* approved user is
+    // calling, not that it's the same person this session's tools were
+    // built for (admin gating, as_user scoping, etc. are all decided once,
+    // at session creation — see createMcpServer). Without this, anyone who
+    // obtains any live Mcp-Session-Id (a stale one from a client that
+    // doesn't fully reset on reconnect, a leaked header, etc.) would ride
+    // into another user's already-privileged session. Treat a mismatch
+    // exactly like "session not found" — it forces the client to
+    // re-initialize, which builds a fresh session scoped to its own caller.
+    if (session.userId !== c.get("mcpUser").id) {
+      console.warn(
+        `[session] rejected ${sessionId} — belongs to user ${session.userId}, request authenticated as ${c.get("mcpUser").id}`
+      );
+      return c.json({ error: "Session not found" }, 404);
+    }
+    return session.transport.handleRequest(c as any); // type-only cast: @hono/mcp uses @jsr/hono__hono types
   }
 
   // GET / DELETE without a session ID is invalid
@@ -212,7 +227,7 @@ app.all("/mcp", async (c) => {
   const transport = new StreamableHTTPTransport({
     sessionIdGenerator: () => randomUUID(),
     onsessioninitialized: (id) => {
-      sessions.set(id, transport);
+      sessions.set(id, { transport, userId: caller.id });
       console.log(`[session] opened ${id} for '${caller.username}' — active: ${sessions.size}`);
     },
     onsessionclosed: (id) => {
