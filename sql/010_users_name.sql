@@ -1,0 +1,12 @@
+-- Google's display name (if their account has one) — purely informational.
+-- Also applied automatically at server/CLI startup (see ensureUsersTable in
+-- src/users.ts) — this file is for reference and for running manually
+-- against a database directly.
+--
+-- `username` remains the stable identifier used everywhere else (grants,
+-- lookups, CLI commands) and is never derived from or overwritten by this
+-- column. Refreshed from Google on every sign-in via COALESCE (see
+-- findOrCreateGoogleUser in src/users.ts), so a rename on Google eventually
+-- shows up here too. Stays NULL for manual/service accounts and for a
+-- pre-approved row that hasn't signed in yet.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT;

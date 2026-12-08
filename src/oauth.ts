@@ -152,13 +152,15 @@ export async function exchangeGoogleCode(
   return (await res.json()) as { access_token: string };
 }
 
-export async function fetchGoogleProfile(googleAccessToken: string): Promise<{ sub: string; email: string }> {
+export async function fetchGoogleProfile(
+  googleAccessToken: string
+): Promise<{ sub: string; email: string; name?: string }> {
   const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { authorization: `Bearer ${googleAccessToken}` },
   });
   if (!res.ok) throw new Error(`Google userinfo failed: ${res.status} ${await res.text()}`);
-  const profile = (await res.json()) as { sub: string; email: string };
-  return { sub: profile.sub, email: profile.email };
+  const profile = (await res.json()) as { sub: string; email: string; name?: string };
+  return { sub: profile.sub, email: profile.email, name: profile.name };
 }
 
 export interface ResolvedAuthRequest {
@@ -244,7 +246,7 @@ export async function findUserByAccessToken(rawToken: string): Promise<McpUser |
       SELECT user_id FROM oauth_tokens WHERE token_hash = ${tokenHash} AND expires_at > now()
     )
     AND is_active = true AND status = 'approved'
-    RETURNING id, username, role, account_type, is_active, toolsets, notification_topic,
+    RETURNING id, username, name, role, account_type, is_active, toolsets, notification_topic,
       notification_frequency, created_at, last_used_at
   `;
   return user ?? null;

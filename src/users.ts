@@ -23,6 +23,7 @@ export const ACCOUNT_TYPES: readonly AccountType[] = ["human", "service"];
 export interface McpUser {
   id: number;
   username: string;
+  name: string | null;
   role: Role;
   account_type: AccountType;
   is_active: boolean;
@@ -39,6 +40,7 @@ export interface McpUser {
 export interface AdminUserRow {
   id: number;
   username: string;
+  name: string | null;
   role: Role;
   account_type: AccountType;
   is_active: boolean;
@@ -51,12 +53,12 @@ export interface AdminUserRow {
 }
 
 const USER_COLUMNS = sql`
-  id, username, role, account_type, is_active, toolsets,
+  id, username, name, role, account_type, is_active, toolsets,
   notification_topic, notification_frequency, created_at, last_used_at
 `;
 
 const ADMIN_USER_COLUMNS = sql`
-  id, username, role, account_type, is_active, status, google_sub, google_email, toolsets,
+  id, username, name, role, account_type, is_active, status, google_sub, google_email, toolsets,
   created_at, last_used_at
 `;
 
@@ -111,6 +113,11 @@ export async function ensureUsersTable(): Promise<void> {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS account_type TEXT NOT NULL DEFAULT 'human'
       CHECK (account_type IN ('human', 'service'))
   `;
+  // Google's display name (if their account has one), purely informational —
+  // `username` is still the stable identifier used everywhere else and is
+  // never derived from or overwritten by this. Null for manual/service
+  // accounts and for a pre-approved row that hasn't signed in yet.
+  await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS name TEXT`;
 }
 
 function hashKey(rawKey: string): string {
@@ -293,14 +300,21 @@ async function generateUniqueUsername(email: string): Promise<string> {
 export async function findOrCreateGoogleUser(profile: {
   sub: string;
   email: string;
+  name?: string;
 }): Promise<AdminUserRow> {
+  // name is refreshed from Google on every sign-in (people do rename
+  // themselves on Google) via COALESCE, so a missing name in one response
+  // doesn't blank out one already on file.
   const [bySub] = await sql<AdminUserRow[]>`
-    SELECT ${ADMIN_USER_COLUMNS} FROM users WHERE google_sub = ${profile.sub}
+    UPDATE users SET name = COALESCE(${profile.name ?? null}, name)
+    WHERE google_sub = ${profile.sub}
+    RETURNING ${ADMIN_USER_COLUMNS}
   `;
   if (bySub) return bySub;
 
   const [linked] = await sql<AdminUserRow[]>`
-    UPDATE users SET google_sub = ${profile.sub}, google_email = ${profile.email}
+    UPDATE users SET google_sub = ${profile.sub}, google_email = ${profile.email},
+      name = COALESCE(${profile.name ?? null}, name)
     WHERE google_email = ${profile.email} AND google_sub IS NULL
     RETURNING ${ADMIN_USER_COLUMNS}
   `;
@@ -308,8 +322,8 @@ export async function findOrCreateGoogleUser(profile: {
 
   const username = await generateUniqueUsername(profile.email);
   const [created] = await sql<AdminUserRow[]>`
-    INSERT INTO users (username, api_key_hash, role, toolsets, status, google_sub, google_email)
-    VALUES (${username}, NULL, 'user', ${DEFAULT_NEW_USER_TOOLSETS}, 'pending', ${profile.sub}, ${profile.email})
+    INSERT INTO users (username, name, api_key_hash, role, toolsets, status, google_sub, google_email)
+    VALUES (${username}, ${profile.name ?? null}, NULL, 'user', ${DEFAULT_NEW_USER_TOOLSETS}, 'pending', ${profile.sub}, ${profile.email})
     RETURNING ${ADMIN_USER_COLUMNS}
   `;
   return created;

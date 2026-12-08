@@ -83,6 +83,7 @@ adminApp.get("/", async (c) => {
     .map(
       (u: AdminUserRow) => `<tr>
         <td>${escapeHtml(u.username)}</td>
+        <td>${escapeHtml(u.name ?? "—")}</td>
         <td>${escapeHtml(u.google_email ?? "—")}</td>
         <td class="status-${u.status}">${u.status}</td>
         <td>${u.role}</td>
@@ -103,8 +104,8 @@ adminApp.get("/", async (c) => {
         <form method="post" action="/admin/logout"><button>Log out</button></form>
       </header>
       <table>
-        <thead><tr><th>Username</th><th>Google email</th><th>Status</th><th>Role</th><th>Account type</th><th>Created</th><th>Actions</th></tr></thead>
-        <tbody>${tableRows || '<tr><td colspan="7">No users yet.</td></tr>'}</tbody>
+        <thead><tr><th>Username</th><th>Name</th><th>Google email</th><th>Status</th><th>Role</th><th>Account type</th><th>Created</th><th>Actions</th></tr></thead>
+        <tbody>${tableRows || '<tr><td colspan="8">No users yet.</td></tr>'}</tbody>
       </table>
     `)
   );

@@ -117,6 +117,7 @@ async function main() {
       console.table(
         users.map((u) => ({
           username: u.username,
+          name: u.name ?? "—",
           role: u.role,
           account_type: u.account_type,
           active: u.is_active,
