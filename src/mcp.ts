@@ -1,14 +1,17 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { postgresTools } from "./tools/postgres.js";
+import { adminTools } from "./tools/admin.js";
 import { createMealTools } from "./tools/meals.js";
 import { createTaskTools } from "./tools/tasks.js";
 import { createNotificationTools } from "./tools/notifications.js";
-import type { McpUser } from "./users.js";
+import { createPooperTools } from "./tools/pooper.js";
+import { listJoinRequests, type McpUser } from "./users.js";
 
-function buildInstructions(caller: McpUser): string {
+function buildInstructions(caller: McpUser, pendingJoinRequests: number): string {
   const isAdmin = caller.role === "admin";
   const hasMeals = caller.toolsets.includes("meals");
   const hasTodos = caller.toolsets.includes("todos");
+  const hasPooper = caller.toolsets.includes("pooper");
   const lines = ["This server exposes a personal PostgreSQL database. What's available to you:"];
 
   if (hasMeals) {
@@ -65,14 +68,48 @@ function buildInstructions(caller: McpUser): string {
     }
   }
 
+  if (hasPooper) {
+    lines.push(
+      "",
+      "Peter's Pooper Plotter tools (log_bowel_movement, update_bowel_movement, delete_bowel_movement," +
+        " list_bowel_movements, get_bowel_summary): a personal bowel movement tracker backed by the" +
+        " bowel_logs table. Every call is automatically scoped to the calling user — never ask for or" +
+        " pass a user identifier.",
+      "   - All medical/scale fields are optional — only record what the user actually reports, don't" +
+        " ask them to fill in every field.",
+      "   - bristol_type is the standard 1-7 Bristol Stool Scale (1 = hard lumps, 4 = ideal, 7 = liquid)." +
+        " density_scale, pain_scale, difficulty_scale, and viscosity_scale are each a custom 1-10 scale" +
+        " (1 = low/easy/thin, 10 = high/severe/thick) — see each field's own description for exact meaning.",
+      "   - Flag blood_present clearly whenever the user mentions blood.",
+      "   - get_bowel_summary returns averages/counts instead of raw rows — use it (not manual averaging" +
+        " over list_bowel_movements) whenever the user asks about trends over time. Set byDay for a" +
+        " per-day breakdown over a range.",
+      "   - delete_bowel_movement removes exactly one entry by id — there's no bulk delete."
+    );
+  }
+
   if (isAdmin) {
     lines.push(
       "",
       "Schema/data tools (list_schemas, list_tables, describe_table, query): general database access," +
         " admin-only. Use list_tables and describe_table to explore the schema before writing raw SQL" +
-        " with query."
+        " with query.",
+      "",
+      "User-approval tools (list_join_requests, set_user_approval, add_preapproved_user): manage Google" +
+        " signups without needing the admin web site. New Google signups land as 'pending' and can't" +
+        " connect until approved; set_user_approval flips a user between pending/approved/denied anytime." +
+        " add_preapproved_user fast-tracks someone by email before they've ever connected, so their first" +
+        " sign-in just works."
     );
-    if (hasMeals || hasTodos) {
+    if (pendingJoinRequests > 0) {
+      lines.push(
+        "",
+        `There ${pendingJoinRequests === 1 ? "is" : "are"} currently ${pendingJoinRequests} pending join` +
+          ` request${pendingJoinRequests === 1 ? "" : "s"} awaiting approval. Mention this up front, before` +
+          " the user asks, and offer to list and/or approve/deny them with list_join_requests/set_user_approval."
+      );
+    }
+    if (hasMeals || hasTodos || hasPooper) {
       lines.push(
         "",
         "As an admin, the tools above accept an optional as_user parameter to act on another username's" +
@@ -82,7 +119,7 @@ function buildInstructions(caller: McpUser): string {
     }
   }
 
-  if (!hasMeals && !hasTodos && !isAdmin) {
+  if (!hasMeals && !hasTodos && !hasPooper && !isAdmin) {
     lines.push(
       "",
       "Nothing is currently enabled for this account — ask an admin to grant access to a toolset."
@@ -92,14 +129,17 @@ function buildInstructions(caller: McpUser): string {
   return lines.join("\n");
 }
 
-export function createMcpServer(caller: McpUser): McpServer {
+export async function createMcpServer(caller: McpUser): Promise<McpServer> {
   const isAdmin = caller.role === "admin";
+  // Only admins get the proactive pending-join-requests nudge — no need for
+  // every session to pay for this query.
+  const pendingJoinRequests = isAdmin ? (await listJoinRequests("pending")).length : 0;
   const server = new McpServer(
     {
       name: "postgres-mcp-ts",
       version: "1.0.0",
     },
-    { instructions: buildInstructions(caller) }
+    { instructions: buildInstructions(caller, pendingJoinRequests) }
   );
 
   // Raw schema/SQL access is admin-only — not just rejected but not even
@@ -139,6 +179,25 @@ export function createMcpServer(caller: McpUser): McpServer {
         inputSchema: postgresTools.query.schema,
       },
       async (args) => await postgresTools.query.handler(args)
+    );
+
+    server.registerTool(
+      "list_join_requests",
+      { description: adminTools.list_join_requests.description, inputSchema: adminTools.list_join_requests.schema },
+      async (args) => await adminTools.list_join_requests.handler(args)
+    );
+    server.registerTool(
+      "set_user_approval",
+      { description: adminTools.set_user_approval.description, inputSchema: adminTools.set_user_approval.schema },
+      async (args) => await adminTools.set_user_approval.handler(args)
+    );
+    server.registerTool(
+      "add_preapproved_user",
+      {
+        description: adminTools.add_preapproved_user.description,
+        inputSchema: adminTools.add_preapproved_user.schema,
+      },
+      async (args) => await adminTools.add_preapproved_user.handler(args)
     );
   }
 
@@ -218,6 +277,51 @@ export function createMcpServer(caller: McpUser): McpServer {
         inputSchema: notificationTools.get_notification_settings.schema,
       },
       async () => await notificationTools.get_notification_settings.handler()
+    );
+  }
+
+  if (caller.toolsets.includes("pooper")) {
+    const pooperTools = createPooperTools(caller);
+
+    server.registerTool(
+      "log_bowel_movement",
+      {
+        description: pooperTools.log_bowel_movement.description,
+        inputSchema: pooperTools.log_bowel_movement.schema,
+      },
+      async (args) => await pooperTools.log_bowel_movement.handler(args)
+    );
+    server.registerTool(
+      "update_bowel_movement",
+      {
+        description: pooperTools.update_bowel_movement.description,
+        inputSchema: pooperTools.update_bowel_movement.schema,
+      },
+      async (args) => await pooperTools.update_bowel_movement.handler(args)
+    );
+    server.registerTool(
+      "delete_bowel_movement",
+      {
+        description: pooperTools.delete_bowel_movement.description,
+        inputSchema: pooperTools.delete_bowel_movement.schema,
+      },
+      async (args) => await pooperTools.delete_bowel_movement.handler(args)
+    );
+    server.registerTool(
+      "list_bowel_movements",
+      {
+        description: pooperTools.list_bowel_movements.description,
+        inputSchema: pooperTools.list_bowel_movements.schema,
+      },
+      async (args) => await pooperTools.list_bowel_movements.handler(args)
+    );
+    server.registerTool(
+      "get_bowel_summary",
+      {
+        description: pooperTools.get_bowel_summary.description,
+        inputSchema: pooperTools.get_bowel_summary.schema,
+      },
+      async (args) => await pooperTools.get_bowel_summary.handler(args)
     );
   }
 
